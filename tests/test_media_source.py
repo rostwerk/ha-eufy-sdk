@@ -139,6 +139,9 @@ class MediaSourceTests(unittest.IsolatedAsyncioTestCase):
         )
         entries = {e.entry_id: e for e in (self.entry, self.other)}
         self.hass = Mock()
+        picture = patch.object(media_source, "_camera_picture", return_value=None)
+        picture.start()
+        self.addCleanup(picture.stop)
         tasks = self.hass.async_create_background_task
         tasks.side_effect = lambda coro, _name, **_kw: asyncio.ensure_future(coro)
         self.hass.config_entries.async_get_entry.side_effect = entries.get
@@ -367,3 +370,25 @@ class ThumbnailTest(unittest.IsolatedAsyncioTestCase):
                     missing = await view.get(Mock(), "entry", CAM, "20260101020041")
         self.assertEqual((found.status, found.body), (HTTPStatus.OK, jpeg))
         self.assertEqual(missing.status, HTTPStatus.NOT_FOUND)
+
+
+class CameraPictureTest(unittest.TestCase):
+    def test_a_camera_folder_shows_its_last_event_picture_once_there_is_one(
+        self,
+    ) -> None:
+        picture = media_source._camera_picture  # noqa: SLF001
+        hass = Mock()
+        registry = Mock()
+        registry.async_get_entity_id.return_value = "image.front_last_event"
+        with patch.object(media_source.er, "async_get", return_value=registry):
+            hass.states.get.return_value = SimpleNamespace(state="2026-01-01T00:00:00")
+            self.assertEqual(
+                picture(hass, CAM), "/api/image_proxy/image.front_last_event"
+            )
+            hass.states.get.return_value = SimpleNamespace(state="unknown")
+            self.assertIsNone(picture(hass, CAM))
+            registry.async_get_entity_id.return_value = None
+            self.assertIsNone(picture(hass, CAM))
+        registry.async_get_entity_id.assert_called_with(
+            "image", DOMAIN, f"{CAM}_last_event"
+        )

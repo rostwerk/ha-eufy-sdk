@@ -29,6 +29,8 @@ from homeassistant.components.media_source import (
     Unresolvable,
 )
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.http import HomeAssistantView
 from homeassistant.util import dt as dt_util
@@ -83,6 +85,17 @@ def _cameras(entry: EufySdkConfigEntry) -> dict[str, dict[str, Any]]:
     """Every device of the entry with live video; recordings are per camera."""
     data = entry.runtime_data.coordinator.data or {}
     return {sn: dev for sn, dev in data.items() if dev.get("stream")}
+
+
+def _camera_picture(hass: HomeAssistant, sn: str) -> str | None:
+    """Answer the path of the camera's "Last event" picture, if it holds one."""
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "image", DOMAIN, f"{sn}_last_event"
+    )
+    state = hass.states.get(entity_id) if entity_id else None
+    if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+        return None
+    return f"/api/image_proxy/{entity_id}"
 
 
 def _bridge_url(entry: EufySdkConfigEntry, path: str) -> str:
@@ -166,6 +179,7 @@ class EufySdkMediaSource(MediaSource):
                 can_play=False,
                 can_expand=True,
                 children_media_class=MediaClass.VIDEO,
+                thumbnail=_camera_picture(self.hass, sn),
             )
             for entry in self.hass.config_entries.async_loaded_entries(DOMAIN)
             for sn, dev in _cameras(entry).items()
