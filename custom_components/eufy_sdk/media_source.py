@@ -46,8 +46,9 @@ MIME_TYPE = "video/mp4"
 # The cipher id is part of the path, not a query: Home Assistant doesn't sign a
 # media URL that carries a query string, and an unsigned URL can't play.
 RECORDING_URL = "/api/eufy_sdk/recording/{entry_id}/{sn}/{cipher}/{name}.mp4"
-# A recording's name is the station-local `yyyyMMddHHmmss` stamp it is stored under.
-STAMP = re.compile(r"\d{14}")
+# A recording's name is the station-local `yyyyMMddHHmmss` stamp it is stored under,
+# codec-prefixed when a video doorbell on a HomeBase 2 recorded it.
+STAMP = re.compile(r"(?:h26[45]_)?\d{14}")
 # HomeBase 3 `trigger_type` values.
 TRIGGERS = {2: "Motion", 4: "Person"}
 
@@ -86,19 +87,30 @@ def _bridge_url(entry: EufySdkConfigEntry, path: str) -> str:
 
 
 def _title(recording: dict[str, Any]) -> str:
-    """Name a recording by its local start time and trigger ("3:04:41 PM · Person")."""
+    """
+    Name a recording by its local start time and trigger ("3:04:41 PM · Person").
+
+    A list can span several days, so an earlier day's recording carries its date, and
+    one without a start time shows the name's own stamp ("2026-01-02 15:04:41").
+    """
     start = dt_util.parse_datetime(recording.get("start") or "")
-    label = (
-        dt_util.as_local(start).strftime("%I:%M:%S %p").lstrip("0")
-        if start
-        else recording["name"]
-    )
+    if start:
+        local = dt_util.as_local(start)
+        label = local.strftime("%I:%M:%S %p").lstrip("0")
+        if local.date() != dt_util.now().date():
+            label = f"{local:%Y-%m-%d} {label}"
+    else:
+        stamp = recording["name"][-14:]
+        label = (
+            f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]} "
+            f"{stamp[8:10]}:{stamp[10:12]}:{stamp[12:]}"
+        )
     trigger = TRIGGERS.get(recording.get("trigger"))
     return f"{label} · {trigger}" if trigger else label
 
 
 class EufySdkMediaSource(MediaSource):
-    """Each camera's recordings for today, from the station through the bridge."""
+    """Each camera's recent recordings, from the station through the bridge."""
 
     name = "eufy-sdk"
 
@@ -168,7 +180,7 @@ class EufySdkMediaSource(MediaSource):
         )
 
     async def _browse_camera(self, entry_id: str, sn: str) -> BrowseMediaSource:
-        """List a camera's recordings for the station's current day, newest first."""
+        """List the recordings the bridge offers for a camera, newest first."""
         entry = _loaded_entry(self.hass, entry_id)
         camera = _cameras(entry).get(sn) if entry else None
         if entry is None or camera is None:
@@ -182,7 +194,7 @@ class EufySdkMediaSource(MediaSource):
             and STAMP.fullmatch(str(rec.get("name")))
             and str(rec.get("cipherId") or 0).isdigit()
         ]
-        recordings.sort(key=lambda rec: rec["name"], reverse=True)
+        recordings.sort(key=lambda rec: rec["name"][-14:], reverse=True)
         return BrowseMediaSource(
             domain=DOMAIN,
             identifier=f"{entry_id}/{sn}",
@@ -218,7 +230,7 @@ class EufySdkMediaSource(MediaSource):
                 _bridge_url(entry, f"/recordings/{sn}"), timeout=LIST_TIMEOUT
             ) as resp:
                 if resp.status == HTTPStatus.NOT_FOUND:
-                    msg = f"{title} has no recordings stored on a HomeBase 3"
+                    msg = f"{title} has no stored recordings"
                     raise BrowseError(msg)
                 if resp.status != HTTPStatus.OK:
                     msg = (
