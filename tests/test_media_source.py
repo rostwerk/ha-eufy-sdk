@@ -117,6 +117,11 @@ class MediaSourceTests(unittest.IsolatedAsyncioTestCase):
         zone = dt_util.get_default_time_zone()
         dt_util.set_default_time_zone(zoneinfo.ZoneInfo("America/Los_Angeles"))
         self.addCleanup(dt_util.set_default_time_zone, zone)
+        # The listed recordings are of this day, so their titles carry no date.
+        today = dt_util.parse_datetime("2026-01-01T12:00:00-08:00")
+        clock = patch.object(media_source.dt_util, "now", return_value=today)
+        clock.start()
+        self.addCleanup(clock.stop)
 
         port = self.bridge.server.port
         self.entry = _entry(
@@ -209,7 +214,7 @@ class MediaSourceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_browse_errors_are_browse_errors(self) -> None:
         cases = [
-            (404, "no recordings stored on a HomeBase 3"),
+            (404, "has no stored recordings"),
             (502, "couldn't read Garden's recordings (HTTP 502)"),
         ]
         for status, message in cases:
@@ -312,3 +317,18 @@ class MediaSourceTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(path=path):
                 self.assertIn((await self._get(path)).status, (400, 404))
         self.assertEqual(self.bridge.requests, [])
+
+
+class ArchiveNameTest(unittest.TestCase):
+    """HomeBase 2 names: a doorbell's are codec-prefixed and lists carry no start."""
+
+    def test_prefixed_name_is_accepted_and_titled_with_its_date(self) -> None:
+        name = "h264_20260102150441"
+        self.assertTrue(media_source.STAMP.fullmatch(name))
+        self.assertEqual(media_source._title({"name": name}), "2026-01-02 15:04:41")  # noqa: SLF001
+
+    def test_a_recording_of_an_earlier_day_carries_its_date(self) -> None:
+        title = media_source._title(  # noqa: SLF001
+            {"name": "20260102150441", "start": "2020-01-02T12:00:00+00:00"}
+        )
+        self.assertIn("2020-01-02", title)
