@@ -332,3 +332,38 @@ class ArchiveNameTest(unittest.TestCase):
             {"name": "20260102150441", "start": "2020-01-02T12:00:00+00:00"}
         )
         self.assertIn("2020-01-02", title)
+
+
+class ThumbnailTest(unittest.IsolatedAsyncioTestCase):
+    async def test_view_answers_the_bridges_picture_or_404(self) -> None:
+        jpeg = b"\xff\xd8\xff\xd9"
+
+        async def picture(request: web.Request) -> web.Response:
+            if request.match_info["name"] == "20260101010500":
+                return web.Response(body=jpeg)
+            return web.Response(status=HTTPStatus.NOT_FOUND)
+
+        app = web.Application()
+        app.router.add_get("/recording/{sn}/{name}/thumbnail", picture)
+        async with TestServer(app) as server:
+            base = str(server.make_url("")).rstrip("/")
+            async with aiohttp.ClientSession() as session:
+                view = media_source.EufySdkThumbnailView(Mock())
+                with (
+                    patch.object(media_source, "_loaded_entry", return_value=Mock()),
+                    patch.object(media_source, "_cameras", return_value={CAM: {}}),
+                    patch.object(
+                        media_source,
+                        "_bridge_url",
+                        side_effect=lambda _entry, path: base + path,
+                    ),
+                    patch.object(
+                        media_source,
+                        "async_get_clientsession",
+                        return_value=session,
+                    ),
+                ):
+                    found = await view.get(Mock(), "entry", CAM, "20260101010500")
+                    missing = await view.get(Mock(), "entry", CAM, "20260101020041")
+        self.assertEqual((found.status, found.body), (HTTPStatus.OK, jpeg))
+        self.assertEqual(missing.status, HTTPStatus.NOT_FOUND)

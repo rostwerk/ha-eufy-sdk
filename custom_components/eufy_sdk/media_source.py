@@ -46,6 +46,7 @@ MIME_TYPE = "video/mp4"
 # The cipher id is part of the path, not a query: Home Assistant doesn't sign a
 # media URL that carries a query string, and an unsigned URL can't play.
 RECORDING_URL = "/api/eufy_sdk/recording/{entry_id}/{sn}/{cipher}/{name}.mp4"
+THUMBNAIL_URL = "/api/eufy_sdk/thumbnail/{entry_id}/{sn}/{name}.jpg"
 # A recording's name is the station-local `yyyyMMddHHmmss` stamp it is stored under,
 # codec-prefixed when a video doorbell on a HomeBase 2 recorded it.
 STAMP = re.compile(r"(?:h26[45]_)?\d{14}")
@@ -53,6 +54,7 @@ STAMP = re.compile(r"(?:h26[45]_)?\d{14}")
 TRIGGERS = {2: "Motion", 4: "Person"}
 
 LIST_TIMEOUT = aiohttp.ClientTimeout(total=30)
+THUMBNAIL_TIMEOUT = aiohttp.ClientTimeout(total=30)
 # A download runs over P2P and is muxed by the bridge before it answers.
 DOWNLOAD_TIMEOUT = aiohttp.ClientTimeout(total=90)
 # Recordings kept for answering ranges; each is a few MB.
@@ -62,7 +64,8 @@ INVERTED_RANGE = re.compile(r"bytes=(\d+)-(\d+)")
 
 
 async def async_get_media_source(hass: HomeAssistant) -> EufySdkMediaSource:
-    """Set up the recordings media source and the view that plays them."""
+    """Set up the recordings media source and the views it links to."""
+    hass.http.register_view(EufySdkThumbnailView(hass))
     hass.http.register_view(EufySdkRecordingView(hass))
     return EufySdkMediaSource(hass)
 
@@ -214,6 +217,11 @@ class EufySdkMediaSource(MediaSource):
                     title=_title(rec),
                     can_play=True,
                     can_expand=False,
+                    thumbnail=(
+                        THUMBNAIL_URL.format(entry_id=entry_id, sn=sn, name=rec["name"])
+                        if rec.get("thumbnail") is True
+                        else None
+                    ),
                 )
                 for rec in recordings
             ],
@@ -350,6 +358,45 @@ class EufySdkRecordingView(HomeAssistantView):
                 sn,
                 err,
             )
+            return web.Response(status=HTTPStatus.BAD_GATEWAY)
+
+
+class EufySdkThumbnailView(HomeAssistantView):
+    """Answer one recording's stored picture, fetched from the bridge."""
+
+    url = THUMBNAIL_URL
+    name = "api:eufy_sdk:thumbnail"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Bind to Home Assistant."""
+        self.hass = hass
+
+    async def get(
+        self, request: web.Request, entry_id: str, sn: str, name: str
+    ) -> web.Response:
+        """Answer the JPEG: 404 if there is none, 502 if the bridge fails."""
+        del request
+        if not STAMP.fullmatch(name):
+            return web.Response(status=HTTPStatus.BAD_REQUEST)
+        entry = _loaded_entry(self.hass, entry_id)
+        if entry is None or sn not in _cameras(entry):
+            return web.Response(status=HTTPStatus.NOT_FOUND)
+        session = async_get_clientsession(self.hass)
+        url = _bridge_url(entry, f"/recording/{sn}/{name}/thumbnail")
+        try:
+            async with session.get(url, timeout=THUMBNAIL_TIMEOUT) as resp:
+                if resp.status == HTTPStatus.NOT_FOUND:
+                    return web.Response(status=HTTPStatus.NOT_FOUND)
+                if resp.status != HTTPStatus.OK:
+                    return web.Response(status=HTTPStatus.BAD_GATEWAY)
+                return web.Response(
+                    body=await resp.read(),
+                    content_type="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=86400"},
+                )
+        except (aiohttp.ClientError, TimeoutError) as err:
+            _LOGGER.debug("No picture for recording %s of %s: %s", name, sn, err)
             return web.Response(status=HTTPStatus.BAD_GATEWAY)
 
 
