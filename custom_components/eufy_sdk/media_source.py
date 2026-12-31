@@ -88,9 +88,9 @@ def _cameras(entry: EufySdkConfigEntry) -> dict[str, dict[str, Any]]:
 
 
 def _camera_picture(hass: HomeAssistant, sn: str) -> str | None:
-    """Answer the path of the camera's "Last event" picture, if it holds one."""
+    """Answer the path of the camera's "Latest picture", if it holds one."""
     entity_id = er.async_get(hass).async_get_entity_id(
-        "image", DOMAIN, f"{sn}_last_event"
+        "image", DOMAIN, f"{sn}_latest_picture"
     )
     state = hass.states.get(entity_id) if entity_id else None
     if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):

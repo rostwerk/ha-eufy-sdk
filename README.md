@@ -86,7 +86,7 @@ bridge versions ignore the `mode` query and therefore use Default behaviour.
 
 ## Recordings
 
-**Media → eufy-sdk** has a folder per camera, showing its last event picture and listing its stored recordings, newest first. A camera on a
+**Media → eufy-sdk** has a folder per camera, showing its latest picture and listing its stored recordings, newest first. A camera on a
 HomeBase 3 lists the current day, each named by its start time and trigger (Motion or Person). A camera
 on a HomeBase 2 and a Wall Light Cam S100 list the last 14 days, each named by date and time and shown with its stored picture. Every
 camera is listed; opening one without stored recordings says so. Playing a recording downloads it from

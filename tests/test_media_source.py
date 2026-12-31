@@ -373,22 +373,22 @@ class ThumbnailTest(unittest.IsolatedAsyncioTestCase):
 
 
 class CameraPictureTest(unittest.TestCase):
-    def test_a_camera_folder_shows_its_last_event_picture_once_there_is_one(
+    def test_a_camera_folder_shows_its_latest_picture_once_there_is_one(
         self,
     ) -> None:
         picture = media_source._camera_picture  # noqa: SLF001
         hass = Mock()
         registry = Mock()
-        registry.async_get_entity_id.return_value = "image.front_last_event"
+        registry.async_get_entity_id.return_value = "image.front_latest_picture"
         with patch.object(media_source.er, "async_get", return_value=registry):
             hass.states.get.return_value = SimpleNamespace(state="2026-01-01T00:00:00")
             self.assertEqual(
-                picture(hass, CAM), "/api/image_proxy/image.front_last_event"
+                picture(hass, CAM), "/api/image_proxy/image.front_latest_picture"
             )
             hass.states.get.return_value = SimpleNamespace(state="unknown")
             self.assertIsNone(picture(hass, CAM))
             registry.async_get_entity_id.return_value = None
             self.assertIsNone(picture(hass, CAM))
         registry.async_get_entity_id.assert_called_with(
-            "image", DOMAIN, f"{CAM}_last_event"
+            "image", DOMAIN, f"{CAM}_latest_picture"
         )
