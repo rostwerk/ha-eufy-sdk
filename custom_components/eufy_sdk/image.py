@@ -19,6 +19,8 @@ from .last_screen import last_screen_views
 from .pushmap import EVENT_IMAGE_REFRESH, LAST_SCREEN_REFRESH, THUMBNAIL_EVENTS
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from homeassistant.core import Event, HomeAssistant
     from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -118,31 +120,35 @@ class EufySdkEventImage(EufySdkDeviceEntity, ImageEntity):
 
     async def _refresh(self) -> None:
         """
-        Fetch the retained thumbnail; stamp a new time only when the bytes change.
+        Fetch the retained picture; write state when the picture or its time changes.
 
-        Serialised: concurrent refreshes (detection + nudge) must not interleave, or an
-        old-bytes fetch that finishes last would clobber the new one.
+        `image_last_updated` is when the picture was taken (`x-saved-at`), or the
+        fetch time when the bridge does not know it. Serialised: concurrent refreshes
+        (detection + nudge) must not interleave, or an old-bytes fetch that finishes
+        last would clobber the new one.
         """
         async with self._refresh_lock:
-            data = await self._fetch()
-            if data is None:
+            fetched = await self._fetch(self._url)
+            if fetched is None:
                 return
+            data, saved_at = fetched
             digest = hashlib.sha1(data, usedforsecurity=False).hexdigest()
-            if digest == self._hash:
+            if digest == self._hash and saved_at in (None, self.image_last_updated):
                 return
             self._image = data
             self._hash = digest
-            self._attr_image_last_updated = dt_util.utcnow()
+            self._attr_image_last_updated = saved_at or dt_util.utcnow()
             self.async_write_ha_state()
 
-    async def _fetch(self) -> bytes | None:
-        """GET the retained thumbnail bytes from the bridge, or None if unavailable."""
+    async def _fetch(self, url: str) -> tuple[bytes, datetime | None] | None:
+        """GET a picture and when it was taken; None if the bridge has none."""
         session = async_get_clientsession(self.hass)
         try:
-            resp = await session.get(self._url, timeout=aiohttp.ClientTimeout(total=15))
+            resp = await session.get(url, timeout=aiohttp.ClientTimeout(total=15))
             if resp.status != HTTPStatus.OK:
                 return None
-            return await resp.read()
+            saved_at = dt_util.parse_datetime(resp.headers.get("x-saved-at", "") or "")
+            return await resp.read(), saved_at
         except (aiohttp.ClientError, TimeoutError):
             return None
 
@@ -188,7 +194,6 @@ class EufySdkLastScreenImage(EufySdkEventImage):
             self._attr_unique_id = f"{sn}_last_screen_view_{self._view}"
             self._attr_translation_key = "last_screen_view"
             self._attr_translation_placeholders = {"view": str(self._view)}
-        self._saved_at = None
 
     @callback
     def _handle_event(self, event: Event) -> None:
@@ -205,32 +210,3 @@ class EufySdkLastScreenImage(EufySdkEventImage):
     def _handle_coordinator_update(self) -> None:
         """Only write state — the last screen changes on its nudge, not on the poll."""
         EufySdkDeviceEntity._handle_coordinator_update(self)  # noqa: SLF001
-
-    async def _refresh(self) -> None:
-        """Fetch the last screen; on new bytes stamp the time the picture was taken."""
-        async with self._refresh_lock:
-            data = await self._fetch()
-            if data is None:
-                return
-            digest = hashlib.sha1(data, usedforsecurity=False).hexdigest()
-            if digest == self._hash:
-                return
-            self._image = data
-            self._hash = digest
-            self._attr_image_last_updated = self._saved_at or dt_util.utcnow()
-            self.async_write_ha_state()
-
-    async def _fetch(self) -> bytes | None:
-        """GET the last screen, remembering `x-saved-at`; None if there is none yet."""
-        session = async_get_clientsession(self.hass)
-        try:
-            timeout = aiohttp.ClientTimeout(total=15)
-            resp = await session.get(self._url, timeout=timeout)
-            if resp.status != HTTPStatus.OK:
-                return None
-            self._saved_at = dt_util.parse_datetime(
-                resp.headers.get("x-saved-at", "") or ""
-            )
-            return await resp.read()
-        except (aiohttp.ClientError, TimeoutError):
-            return None
