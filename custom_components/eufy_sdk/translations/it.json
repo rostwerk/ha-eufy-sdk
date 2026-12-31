@@ -55,6 +55,9 @@
       }
     },
     "image": {
+      "latest_picture": {
+        "name": "Immagine più recente"
+      },
       "last_event": {
         "name": "Ultimo evento"
       },

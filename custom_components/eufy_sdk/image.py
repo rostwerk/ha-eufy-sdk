@@ -1,4 +1,4 @@
-"""Image platform — per camera: the last event thumbnail and the last screen."""
+"""Image platform — per camera: last event, last screen and the newer of the two."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ async def async_setup_entry(
     entry: EufySdkConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Create Last event and Last screen images for every camera the bridge exposes."""
+    """Create the picture entities for every camera the bridge exposes."""
     coordinator = entry.runtime_data.coordinator
     host = entry.data[CONF_HOST]
     port = entry.data[CONF_PORT]
@@ -46,6 +46,10 @@ async def async_setup_entry(
             EufySdkLastScreenImage(hass, coordinator, sn, host, port, view=view)
             for sn in cameras
             for view in last_screen_views(coordinator.data[sn])
+        ]
+        + [
+            EufySdkLatestPictureImage(hass, coordinator, sn, host, port)
+            for sn in cameras
         ]
     )
 
@@ -210,3 +214,52 @@ class EufySdkLastScreenImage(EufySdkEventImage):
     def _handle_coordinator_update(self) -> None:
         """Only write state — the last screen changes on its nudge, not on the poll."""
         EufySdkDeviceEntity._handle_coordinator_update(self)  # noqa: SLF001
+
+
+class EufySdkLatestPictureImage(EufySdkEventImage):
+    """
+    The newer of "Last event" and "Last screen", to picture the camera itself.
+
+    A picture of unknown time counts as the oldest, so it only shows when the
+    other one is missing or also has no time; then "Last event" wins. Both are
+    read from what the bridge holds, so no camera is woken. With several optics
+    only the main view is compared.
+    """
+
+    _attr_translation_key = "latest_picture"
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        coordinator: EufySdkDataUpdateCoordinator,
+        sn: str,
+        host: str,
+        port: int,
+    ) -> None:
+        """Bind to a device serial + the bridge address."""
+        super().__init__(hass, coordinator, sn, host, port)
+        self._attr_unique_id = f"{sn}_latest_picture"
+        self._screen_url = f"http://{host}:{port}/last-screen/{sn}"
+        for view in last_screen_views(coordinator.data[sn]):
+            if view and view["view"] == 0:
+                self._screen_url = f"http://{host}:{port}{view['lastScreen']}"
+
+    @callback
+    def _handle_event(self, event: Event) -> None:
+        """Re-pull on anything that can change either picture."""
+        data = event.data
+        if data.get("deviceSn") != self._sn:
+            return
+        ev = data.get("event")
+        if ev in THUMBNAIL_EVENTS or ev in (EVENT_IMAGE_REFRESH, LAST_SCREEN_REFRESH):
+            self.hass.async_create_task(self._refresh())
+
+    async def _fetch(self, url: str) -> tuple[bytes, datetime | None] | None:
+        """Fetch both pictures and return the newer one."""
+        event = await super()._fetch(url)
+        screen = await super()._fetch(self._screen_url)
+        if event is None or screen is None:
+            return event or screen
+        if screen[1] and (event[1] is None or screen[1] > event[1]):
+            return screen
+        return event

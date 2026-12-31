@@ -40,7 +40,7 @@ UI. Once it connects, your devices show up as entities automatically.
 
 Entities are built from what each device reports, so you only get what your hardware supports:
 
-- **Cameras & doorbells** — live WebRTC/HLS video (via go2rtc), snapshots, and a "Last event" image stamped with the time it was taken.
+- **Cameras & doorbells** — live WebRTC/HLS video (via go2rtc), snapshots, and a "Last event" image stamped with the time it was taken; "Latest picture" shows the newer of that and the last live view.
 - **Events** — motion / person / pet / package / doorbell-ring, as HA events + triggers.
 - **Doorbell sensors** — a *Ringing* binary sensor (on at a press, clears after 30 s) and a
   *Package* binary sensor (on at delivery, stays on if stranded, off when taken; survives restarts).
